@@ -1,0 +1,25 @@
+# --- Core RAG ---
+streamlit>=1.42
+ollama
+sentence-transformers>=3.4
+rank-bm25
+janome
+langchain-text-splitters>=0.3
+numpy
+
+# --- Multimodal (PDF 本文/表/図) ---
+PyMuPDF
+
+# --- Serving / demo ---
+pyngrok
+
+# --- Evaluation ---
+ragas
+datasets
+
+# --- Cloud comparison (optional) ---
+boto3
+
+# --- Utilities ---
+nbformat
+nbconvert

@@ -1,65 +1,34 @@
-# ============================================================
-#  .gitignore  ― 鍵・データ・キャッシュを誤ってアップしないための設定
-#  （「情報を守る」がテーマの成果物。自分の鍵の流出は厳禁）
-# ============================================================
-
-# ---- 秘密情報（最重要・絶対に上げない）----
+# === 秘密情報（絶対にコミットしない） ===
 .env
-.env.*
+*.env
+kaggle.json
+.kaggle/
+*secret*
+*token*
 *.pem
 *.key
-secrets.*
-**/kaggle.json
-.aws/
-credentials
-*_authtoken*
-*apikey*
-*api_key*
 
-# ---- データ・モデル・成果物（容量が大きい／機密を含みうる）----
+# === データ・成果物（第三者資料や大きなファイルは入れない） ===
 data/
-datasets/
-*.csv
-*.tsv
-*.parquet
-*.xlsx
-*.db
-*.sqlite
-models/
-*.gguf
-*.safetensors
-*.bin
+*.pdf
+multimodal_source.txt
+pages/
 chroma/
-.chroma/
-*.index
+*.sqlite3
 
-# ---- ログ・計測の生出力 ----
-*.log
-streamlit.log
-runs/
-outputs/
+# === モデル・キャッシュ ===
+*.gguf
+.cache/
 
-# ---- Python ----
+# === Python ===
 __pycache__/
-*.py[cod]
-*.egg-info/
+*.pyc
 .ipynb_checkpoints/
 .venv/
 venv/
-env/
-.python-version
 
-# ---- Jupyter / Colab ----
-# ※ ノートブックは出力を消してからコミットすること（編集→すべての出力を消去）
-
-# ---- OS / エディタ ----
+# === OS / エディタ ===
 .DS_Store
-Thumbs.db
 .vscode/
-.idea/
 
-# ============================================================
-#  もし「上げたいCSV/XLSX」がある場合は、個別に例外指定する:
-#    例)  !RAG実験記録.xlsx
-#  （鍵や機密を含まないことを確認してから）
-# ============================================================
+# 注：評価結果は eval/results.md（Markdown）として明示的にコミットする。
