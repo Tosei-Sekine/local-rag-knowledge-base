@@ -6,12 +6,15 @@
 
 # ローカル完全版 RAG（ハイブリッド検索＋リランカー＋計測＋確信度）／ langchain・chromadb 非依存
 import os
-os.environ.setdefault('USE_TF', '0')
-os.environ.setdefault('USE_FLAX', '0')
-os.environ.setdefault('TRANSFORMERS_NO_ADVISORY_WARNINGS', '1')
+
+os.environ.setdefault("USE_TF", "0")
+os.environ.setdefault("USE_FLAX", "0")
+os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
 import re
+import json
 import time
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import streamlit as st
@@ -22,24 +25,50 @@ from sentence_transformers import SentenceTransformer, CrossEncoder
 from janome.tokenizer import Tokenizer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-
 # ----------------------------------------------------------------------------
-#  設定
+#  設定（config.json に外出し。無ければ既定値にフォールバックして動く）
 # ----------------------------------------------------------------------------
-LLM_MODEL    = "qwen3:14b"
-EMBED_MODEL  = "sentence-transformers/all-mpnet-base-v2"   # 評価版 HuggingFaceEmbeddings() 既定
-RERANK_MODEL = "BAAI/bge-reranker-v2-m3"
-FETCH_K      = 30
-RERANK_TOP_N = 5
-CHUNK_SIZE   = 1000
-CHUNK_OVER   = 200
-MAX_TOKENS   = 600     # 生成の上限（暴走防止）
+_DEFAULTS = {
+    "llm_model": "qwen3:14b",
+    "embed_model": "sentence-transformers/all-mpnet-base-v2",  # 評価版の既定
+    "rerank_model": "BAAI/bge-reranker-v2-m3",
+    "fetch_k": 30,
+    "rerank_top_n": 5,
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "max_tokens": 600,  # 生成の上限（暴走防止）
+    "usdjpy": 150.0,  # 以下はコスト換算（参考表示）
+    "cloud_label": "Groq gpt-oss-120b",
+    "cloud_in_usd_1m": 0.15,
+    "cloud_out_usd_1m": 0.60,
+}
 
-# コスト換算（参考表示）
-USDJPY           = 150.0
-CLOUD_LABEL      = "Groq gpt-oss-120b"
-CLOUD_IN_USD_1M  = 0.15
-CLOUD_OUT_USD_1M = 0.60
+
+def _load_config():
+    """config.json があれば読み込み、無ければ既定値を使う（どの環境でも動くように）。"""
+    cfg = dict(_DEFAULTS)
+    try:
+        path = Path(__file__).with_name("config.json")
+        if path.exists():
+            cfg.update(json.loads(path.read_text(encoding="utf-8")))
+    except Exception:
+        pass  # 壊れていても既定値で動かす
+    return cfg
+
+
+_CFG = _load_config()
+LLM_MODEL = _CFG["llm_model"]
+EMBED_MODEL = _CFG["embed_model"]
+RERANK_MODEL = _CFG["rerank_model"]
+FETCH_K = _CFG["fetch_k"]
+RERANK_TOP_N = _CFG["rerank_top_n"]
+CHUNK_SIZE = _CFG["chunk_size"]
+CHUNK_OVER = _CFG["chunk_overlap"]
+MAX_TOKENS = _CFG["max_tokens"]
+USDJPY = _CFG["usdjpy"]
+CLOUD_LABEL = _CFG["cloud_label"]
+CLOUD_IN_USD_1M = _CFG["cloud_in_usd_1m"]
+CLOUD_OUT_USD_1M = _CFG["cloud_out_usd_1m"]
 
 
 # ----------------------------------------------------------------------------
@@ -68,21 +97,27 @@ def load_embedder():
     # GPUがあれば半精度(fp16)にして高速化（失敗時はそのまま）
     try:
         import torch
+
         if torch.cuda.is_available():
             m = m.half()
     except Exception:
         pass
     return m
 
+
 @st.cache_resource(show_spinner="リランカーを読み込み中…")
 def load_reranker():
     return CrossEncoder(RERANK_MODEL)
 
+
 _jt = Tokenizer()
-def ja_tokenize(text: str):
+
+
+def _ja_tokenize(text: str):
     return [t.surface for t in _jt.tokenize(text)]
 
-def strip_think(text: str) -> str:
+
+def _strip_think(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
 
 
@@ -99,23 +134,28 @@ def build_index(source_text: str):
     if not chunks:
         return None
 
-    embedder = load_embedder()   # 初回のみモデルをロード（2回目以降は即時）
+    embedder = load_embedder()  # 初回のみモデルをロード（2回目以降は即時）
 
     t0 = time.perf_counter()
-    emb = embedder.encode(chunks, batch_size=64, normalize_embeddings=True,
-                          convert_to_numpy=True, show_progress_bar=False)
-    emb = emb.astype(np.float32)           # 検索時のdtype不一致を防ぐ
+    emb = embedder.encode(
+        chunks,
+        batch_size=64,
+        normalize_embeddings=True,
+        convert_to_numpy=True,
+        show_progress_bar=False,
+    )
+    emb = emb.astype(np.float32)  # 検索時のdtype不一致を防ぐ
     t_emb = time.perf_counter() - t0
 
     t1 = time.perf_counter()
-    bm25 = BM25Okapi([ja_tokenize(c) for c in chunks])
+    bm25 = BM25Okapi([_ja_tokenize(c) for c in chunks])
     t_bm = time.perf_counter() - t1
 
     build = {
         "n": len(chunks),
         "emb_sec": t_emb,
         "bm25_sec": t_bm,
-        "total_sec": time.perf_counter() - t_start,   # 初回はモデル読込を含む
+        "total_sec": time.perf_counter() - t_start,  # 初回はモデル読込を含む
     }
     return {"chunks": chunks, "emb": emb, "bm25": bm25, "build": build}
 
@@ -128,13 +168,17 @@ def retrieve(index, query: str):
 
     # ベクトル（cosine）
     embedder = load_embedder()
-    qv = embedder.encode([query], normalize_embeddings=True, convert_to_numpy=True,
-                         show_progress_bar=False)[0]
+    qv = embedder.encode(
+        [query],
+        normalize_embeddings=True,
+        convert_to_numpy=True,
+        show_progress_bar=False,
+    )[0]
     vscores = index["emb"] @ qv
     vtop = np.argsort(-vscores)[:FETCH_K].tolist()
 
     # BM25
-    bscores = index["bm25"].get_scores(ja_tokenize(query))
+    bscores = index["bm25"].get_scores(_ja_tokenize(query))
     btop = np.argsort(-bscores)[:FETCH_K].tolist()
 
     # 和集合（重複排除・順序維持）
@@ -156,24 +200,27 @@ def _get(resp, key):
         return resp.get(key)
     return getattr(resp, key, None)
 
+
 def generate(context: str, question: str):
     sys_msg = SYSTEM_PROMPT.format(context=context)
-    msgs = [{"role": "system", "content": sys_msg},
-            {"role": "user",   "content": question}]
+    msgs = [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": question},
+    ]
     opts = {"temperature": 0, "num_predict": MAX_TOKENS}
     try:
-        resp = ollama.chat(model=LLM_MODEL, messages=msgs,
-                           think=False, keep_alive=-1, options=opts)
+        resp = ollama.chat(
+            model=LLM_MODEL, messages=msgs, think=False, keep_alive=-1, options=opts
+        )
     except TypeError:
         # 古い ollama-python（think未対応）→ /no_think を使う
         msgs[-1]["content"] = question + " /no_think"
-        resp = ollama.chat(model=LLM_MODEL, messages=msgs,
-                           keep_alive=-1, options=opts)
+        resp = ollama.chat(model=LLM_MODEL, messages=msgs, keep_alive=-1, options=opts)
 
     msg = _get(resp, "message")
     content = msg["content"] if isinstance(msg, dict) else msg.content
-    answer = strip_think(content or "")
-    in_tok  = int(_get(resp, "prompt_eval_count") or 0)
+    answer = _strip_think(content or "")
+    in_tok = int(_get(resp, "prompt_eval_count") or 0)
     out_tok = int(_get(resp, "eval_count") or 0)
     return answer, in_tok, out_tok
 
@@ -190,15 +237,20 @@ def answer_question(index, question: str):
     t_gen = time.perf_counter() - t1
 
     stats = {
-        "retrieve_sec": t_ret, "generate_sec": t_gen, "total_sec": t_ret + t_gen,
-        "in_tok": in_tok, "out_tok": out_tok, "total_tok": in_tok + out_tok,
+        "retrieve_sec": t_ret,
+        "generate_sec": t_gen,
+        "total_sec": t_ret + t_gen,
+        "in_tok": in_tok,
+        "out_tok": out_tok,
+        "total_tok": in_tok + out_tok,
     }
     return answer, docs, stats
 
 
-def cloud_equiv_jpy(in_tok, out_tok):
+def _cloud_equiv_jpy(in_tok, out_tok):
     usd = in_tok / 1_000_000 * CLOUD_IN_USD_1M + out_tok / 1_000_000 * CLOUD_OUT_USD_1M
     return usd * USDJPY
+
 
 def show_build_result(index):
     """解析（インデックス構築）の計測を表示。"""
@@ -220,17 +272,24 @@ def show_build_result(index):
 #  ※ 認証は環境変数 KAGGLE_USERNAME / KAGGLE_KEY か ~/.kaggle/kaggle.json。直書き禁止。
 # ----------------------------------------------------------------------------
 def fetch_kaggle_source(url: str) -> str:
-    import subprocess, glob
+    import subprocess
+    import glob
     import nbformat
     from nbconvert import PythonExporter
 
     m = re.search(r"kaggle\.com/code/([^/]+)/([^/?#]+)", url)
     if not m:
-        raise ValueError("KaggleのコードURL（.../code/ユーザー/スラッグ）を入力してください。")
+        raise ValueError(
+            "KaggleのコードURL（.../code/ユーザー/スラッグ）を入力してください。"
+        )
     ref = f"{m.group(1)}/{m.group(2)}"
     with tempfile.TemporaryDirectory() as d:
-        subprocess.run(["kaggle", "kernels", "pull", ref, "-p", d, "-m"],
-                       check=True, capture_output=True, text=True)
+        subprocess.run(
+            ["kaggle", "kernels", "pull", ref, "-p", d, "-m"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         nbs = glob.glob(os.path.join(d, "*.ipynb"))
         if nbs:
             nb = nbformat.read(nbs[0], as_version=4)
@@ -270,7 +329,9 @@ if "index" not in st.session_state:
 tab_url, tab_paste, tab_file = st.tabs(["URLから取得", "貼り付け", "変換済みファイル"])
 
 with tab_url:
-    url = st.text_input("ソースURL", placeholder="https://www.kaggle.com/code/ユーザー/スラッグ")
+    url = st.text_input(
+        "ソースURL", placeholder="https://www.kaggle.com/code/ユーザー/スラッグ"
+    )
     if st.button("取得して解説を準備", key="build_url"):
         try:
             with st.spinner("取得中…"):
@@ -292,7 +353,9 @@ with tab_paste:
             st.warning("内容が空です。")
 
 with tab_file:
-    fpath = st.text_input("テキストファイルのパス", value="multimodal_source.txt", key="mm_path")
+    fpath = st.text_input(
+        "テキストファイルのパス", value="multimodal_source.txt", key="mm_path"
+    )
     if st.button("ファイルを読み込んで解説を準備", key="build_file"):
         try:
             with open(fpath, encoding="utf-8") as f:
@@ -336,13 +399,16 @@ if st.button("回答する", type="primary"):
 
         st.markdown("### 計測")
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("回答時間", f"{stats['total_sec']:.1f} 秒",
-                  help=f"検索 {stats['retrieve_sec']:.1f}s / 生成 {stats['generate_sec']:.1f}s")
+        c1.metric(
+            "回答時間",
+            f"{stats['total_sec']:.1f} 秒",
+            help=f"検索 {stats['retrieve_sec']:.1f}s / 生成 {stats['generate_sec']:.1f}s",
+        )
         c2.metric("入力トークン", f"{stats['in_tok']:,}")
         c3.metric("出力トークン", f"{stats['out_tok']:,}")
         c4.metric("コスト", "¥0", help="完全ローカル実行・外部課金なし")
 
-        cloud_jpy = cloud_equiv_jpy(stats["in_tok"], stats["out_tok"])
+        cloud_jpy = _cloud_equiv_jpy(stats["in_tok"], stats["out_tok"])
         st.caption(
             f"参考: 同じ {stats['total_tok']:,} トークンをクラウドAPI"
             f"（{CLOUD_LABEL}, 入力 ${CLOUD_IN_USD_1M}/出力 ${CLOUD_OUT_USD_1M} per 1M, "
@@ -350,7 +416,9 @@ if st.button("回答する", type="primary"):
             "（＋データが外部へ送信される）。本アプリはこれが ¥0・送信なし。"
         )
 
-        with st.expander(f"参照した根拠（リランク後 上位{len(docs)}件）", expanded=False):
+        with st.expander(
+            f"参照した根拠（リランク後 上位{len(docs)}件）", expanded=False
+        ):
             for i, d in enumerate(docs, 1):
                 st.markdown(f"**[{i}]**")
                 st.code(d[:800])

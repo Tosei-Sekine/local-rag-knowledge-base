@@ -1,0 +1,14 @@
+{
+  "llm_model": "qwen3:14b",
+  "embed_model": "sentence-transformers/all-mpnet-base-v2",
+  "rerank_model": "BAAI/bge-reranker-v2-m3",
+  "fetch_k": 30,
+  "rerank_top_n": 5,
+  "chunk_size": 1000,
+  "chunk_overlap": 200,
+  "max_tokens": 600,
+  "usdjpy": 150.0,
+  "cloud_label": "Groq gpt-oss-120b",
+  "cloud_in_usd_1m": 0.15,
+  "cloud_out_usd_1m": 0.6
+}

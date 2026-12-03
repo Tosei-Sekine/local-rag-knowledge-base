@@ -11,10 +11,13 @@
 #   - pip install boto3 （未導入なら）
 #   - aws configure 済み（CLIと同じ認証情報を boto3 が使う）
 #   - OPENAI_API_KEY をセット済み（Ragasの判定用。ローカル評価と同じ）
-#   - test_data が読み込み済み（★v2 文章化版＝共通の物差し）
+#   - test_data は test_data_30.py（test_data_30.json）から読み込む（★v2 文章化版＝共通の物差し）
 # ============================================================
 
-import boto3, time, json
+import os
+import time
+
+import boto3
 from datasets import Dataset
 from ragas import evaluate
 from ragas.metrics import (
@@ -25,11 +28,17 @@ from ragas.metrics import (
     context_recall,
 )
 
-# ---- 固定値（あなたの環境）----
-REGION    = "us-east-1"
-KB_ID     = "ORV6OGIE38"
-GEN_MODEL = "us.anthropic.claude-sonnet-4-6"   # 推論プロファイルID
-TOP_K     = 10                                  # ローカルと合わせる
+from test_data_30 import test_data  # 評価用30問（test_data_30.json から読み込み）
+
+# ---- 設定（環境変数で上書き可。ID・モデルは直書きしない）----
+REGION = os.environ.get("AWS_REGION", "us-east-1")
+KB_ID = os.environ.get(
+    "BEDROCK_KB_ID", "XXXXXXXXXX"
+)  # KB IDは環境変数 BEDROCK_KB_ID で渡す
+GEN_MODEL = os.environ.get(
+    "BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6"
+)  # 推論プロファイルID
+TOP_K = 10  # ローカルと合わせる
 
 # ---- ローカルと完全に同じ「厳密型」システムプロンプト ----
 SYSTEM_PROMPT = (
@@ -42,7 +51,7 @@ SYSTEM_PROMPT = (
 )
 
 agent_rt = boto3.client("bedrock-agent-runtime", region_name=REGION)  # 検索用
-runtime  = boto3.client("bedrock-runtime",       region_name=REGION)  # 生成用
+runtime = boto3.client("bedrock-runtime", region_name=REGION)  # 生成用
 
 
 def retrieve_contexts(question, k=TOP_K):
@@ -53,7 +62,7 @@ def retrieve_contexts(question, k=TOP_K):
         retrievalConfiguration={
             "vectorSearchConfiguration": {
                 "numberOfResults": k,
-                "overrideSearchType": "HYBRID",   # ← ハイブリッド検索
+                "overrideSearchType": "HYBRID",  # ← ハイブリッド検索
             }
         },
     )
@@ -88,21 +97,26 @@ def call_with_retry(fn, *args, tries=5, wait=3):
 rows = []
 t0 = time.time()
 for i, item in enumerate(test_data, 1):
-    q  = item["question"]
+    q = item["question"]
     gt = item["ground_truth"]
     ctxs = call_with_retry(retrieve_contexts, q)
-    ans  = call_with_retry(generate_answer, q, ctxs)
+    ans = call_with_retry(generate_answer, q, ctxs)
     rows.append({"question": q, "answer": ans, "contexts": ctxs, "ground_truth": gt})
     print(f"[{i:>2}/30] {q[:24]}… → {ans[:30]}…")
-    time.sleep(0.5)   # 軽くレート緩和
+    time.sleep(0.5)  # 軽くレート緩和
 print(f"\n生成完了：{time.time()-t0:.1f}秒")
 
 # ---- Ragas 評価（ローカルと同じ5指標）----
 dataset = Dataset.from_list(rows)
 result = evaluate(
     dataset,
-    metrics=[faithfulness, context_recall, context_precision,
-             answer_correctness, answer_relevancy],
+    metrics=[
+        faithfulness,
+        context_recall,
+        context_precision,
+        answer_correctness,
+        answer_relevancy,
+    ],
 )
 print("\n=== Bedrock（Sonnet 4.6 + KBハイブリッド）===")
 print(result)
@@ -112,7 +126,18 @@ df = result.to_pandas()
 df.to_csv("bedrock_evaluation_result.csv", index=False, encoding="utf-8-sig")
 print("保存: bedrock_evaluation_result.csv")
 
-cat = ["単純抽出"]*10 + ["推論"]*10 + ["統合"]*10   # test_dataの並び順
-df["難易度"] = cat[:len(df)]
-print(df.groupby("難易度")[["answer_correctness","faithfulness","answer_relevancy",
-                            "context_recall","context_precision"]].mean().round(3))
+cat = ["単純抽出"] * 10 + ["推論"] * 10 + ["統合"] * 10  # test_dataの並び順
+df["難易度"] = cat[: len(df)]
+print(
+    df.groupby("難易度")[
+        [
+            "answer_correctness",
+            "faithfulness",
+            "answer_relevancy",
+            "context_recall",
+            "context_precision",
+        ]
+    ]
+    .mean()
+    .round(3)
+)
