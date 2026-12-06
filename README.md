@@ -6,6 +6,10 @@
 
 ---
 
+## デモ
+
+[![デモ動画](docs/images/demo_thumb.png)](https://youtu.be/kQGsTo9LFSM)
+
 ## システム構成
 
 ![システム構成図](docs/images/architecture.png)
