@@ -29,22 +29,23 @@
 ## リポジトリ構成
 
 ```
-.
-├── app.py                         … システム本体（読む用：検索→リランク→生成→根拠・確信度）
+├── app.py                          … システム本体（読むならこちら：検索→リランク→生成→根拠・確信度になっています）
+├── config.json                     … 設定（モデル名・検索パラメータなどは外に出しています）
 ├── notebooks/
-│   └── local_rag_demo.ipynb       … 完成版（動作用：Colabで最初から最後まで。図・表対応）
+│   └── local_rag_demo.ipynb        … 完成版（動作用：Colab想定。図・表に対応）
 ├── experiments/
 │   └── 01_local_rag_text_demo.ipynb … 開発過程（テキスト版の基本のデモ）
 ├── eval/
-│   ├── test_data_30.py            … 評価用テストデータ（30問・手作り）
-│   ├── holdout_test_18.py         … 汎化確認用のホールドアウト（18問）
-│   ├── bedrock_compare.py         … Amazon Bedrock との比較スクリプト
-│   └── results.md                 … 評価結果（5指標・実験ログ）← 数値の根拠
+│   ├── test_data_30.py / .json     … 評価用テストデータ（30問・手作り。データ本体はJSON）
+│   ├── holdout_test_18.py / .json  … 汎化確認のためのホールドアウト（18問。データ本体はJSON）
+│   ├── bedrock_compare.py          … Amazon Bedrockとの比較のスクリプト
+│   └── results.md                  … 評価結果（Ragasの5指標と実験ログ）← 数値の根拠がこちら
 ├── docs/
-│   ├── tech_stack.md              … 技術選定と「なぜ選んだか」の理由
+│   ├── tech_stack.md               … 技術選定とその技術を選んだ理由
 │   └── images/architecture.png     … システム構成図
 ├── requirements.txt
-├── CHANGELOG.md                   … 「いつ・何を・なぜ」変えたかの開発記録
+├── ruff.toml                       … 静的解析（PEP8）の設定
+├── CHANGELOG.md                    … いつ・何を・なぜ変えたかの開発記録
 └── LICENSE
 ```
 
